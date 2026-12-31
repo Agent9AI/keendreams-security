@@ -74,13 +74,13 @@
     }
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.11",
-    "@cloudflare/vitest-plugin": "1.13.1",
+    "@biomejs/biome": "2.6.12",
+    "@cloudflare/vitest-plugin": "1.13.2",
     "@types/node": "22.20.8",
     "typescript": "7.1.2",
     "vite": "7.3.8",
     "vitest": "4.1.12",
-    "wrangler": "4.176.1"
+    "wrangler": "4.177.0"
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "1.2.3",
