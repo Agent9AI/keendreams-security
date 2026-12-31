@@ -34,3 +34,8 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      # CodeQL init and analyze must share the same version or the workflow fails.
+      codeql-action:
+        patterns:
+          - "github/codeql-action*"
