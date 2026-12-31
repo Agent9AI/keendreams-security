@@ -9,7 +9,7 @@ import { enqueue } from "../search/queue";
 import { appendAudit } from "./audit";
 import { upsertEntity } from "./entities";
 import { MemoryError } from "./errors";
-import { parseKey } from "./keys";
+import { type CanonicalKey, parseKey } from "./keys";
 import { consumeWrite } from "./limits";
 import {
   type AssertFactInput,
@@ -68,6 +68,68 @@ export function markTrusted(
     fact.id,
   );
   return applySupersession(sql, fact, now, auditSeq);
+}
+
+/** The words a fact is found by: its relationship, both keys and the reason given. */
+function searchText(
+  predicate: string,
+  subject: CanonicalKey,
+  object: CanonicalKey,
+  reason: string | null,
+): string {
+  return [predicate, subject.key, object.key, reason ?? ""].join(" ").trim();
+}
+
+function factAttributes(reason: string | null): string {
+  return JSON.stringify(reason === null ? {} : { reason });
+}
+
+type Statement = {
+  proposedBy: string;
+  reason: string | null;
+  validFrom: string;
+  evidenceEpisodeId: string;
+};
+
+/**
+ * Replaces what a proposal says with what the allowlisted write promoting it says, and
+ * returns the old statement for the audit log. The allowlist vouches for that write alone.
+ * Nobody reviewed the proposer's reason, evidence or start date, so trusting the fact must
+ * not trust those: a planted start date would even hide the scanner's own finding.
+ */
+function restate(
+  sql: SqlStorage,
+  factId: string,
+  origin: FactOrigin,
+  statement: Statement,
+): Statement {
+  const old = sql
+    .exec<{
+      proposed_by: string;
+      attributes: string;
+      valid_from: string;
+      evidence_episode_id: string;
+    }>(
+      "SELECT proposed_by, attributes, valid_from, evidence_episode_id FROM facts WHERE id = ?",
+      factId,
+    )
+    .one();
+  sql.exec(
+    `UPDATE facts SET proposed_by = ?, attributes = ?, valid_from = ?, evidence_episode_id = ?,
+       origin = ?, suggested_by_model = NULL WHERE id = ?`,
+    statement.proposedBy,
+    factAttributes(statement.reason),
+    statement.validFrom,
+    statement.evidenceEpisodeId,
+    origin,
+    factId,
+  );
+  return {
+    proposedBy: old.proposed_by,
+    reason: (JSON.parse(old.attributes) as { reason?: string }).reason ?? null,
+    validFrom: old.valid_from,
+    evidenceEpisodeId: old.evidence_episode_id,
+  };
 }
 
 function resolveModel(origin: FactOrigin, suggestedByModel: string | null): string | null {
@@ -146,6 +208,21 @@ export function assertFact(
       ctx.now,
     );
     sql.exec("UPDATE facts SET last_seen_at = ? WHERE id = ?", ctx.now, existing.id);
+    let replaced: Statement | undefined;
+    if (promote) {
+      replaced = restate(sql, existing.id, origin, {
+        proposedBy: ctx.principal.email,
+        reason,
+        validFrom,
+        evidenceEpisodeId: evidence.id,
+      });
+      sql.exec(
+        "UPDATE fts SET text = ? WHERE kind = 'fact' AND ref_id = ?",
+        searchText(predicate, subject, object, reason),
+        existing.id,
+      );
+      enqueue(sql, ctx.now, "fact", existing.id);
+    }
     const auditSeq = appendAudit(sql, ctx.now, {
       actor: ctx.principal.email,
       action: "fact.corroborate",
@@ -155,6 +232,7 @@ export function assertFact(
         origin,
         promoted: promote,
         client: ctx.principal.oauthClientName,
+        ...(replaced ? { replaced } : {}),
       },
     });
     const key = { id: existing.id, subject_id: subjectId, predicate, object_id: objectId };
@@ -177,7 +255,7 @@ export function assertFact(
     subjectId,
     predicate,
     objectId,
-    JSON.stringify(reason === null ? {} : { reason }),
+    factAttributes(reason),
     evidence.id,
     origin,
     ctx.principal.email,
@@ -196,7 +274,7 @@ export function assertFact(
   sql.exec(
     "INSERT INTO fts (kind, ref_id, text) VALUES ('fact', ?, ?)",
     factId,
-    [predicate, subject.key, object.key, reason ?? ""].join(" ").trim(),
+    searchText(predicate, subject, object, reason),
   );
   enqueue(sql, ctx.now, "fact", factId);
   const auditSeq = appendAudit(sql, ctx.now, {

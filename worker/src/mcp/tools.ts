@@ -264,12 +264,15 @@ export function registerMemoryTools(server: McpServer, ctx: ToolContext): void {
     async (input) =>
       run(async () => {
         const open = await openClient(ctx, input.client);
-        const view = await open.memory.recall({
-          query: input.query,
-          asOf: input.as_of,
-          includeProposed: input.include_proposed,
-          limit: input.limit,
-        });
+        const view = await open.memory.recall(
+          {
+            query: input.query,
+            asOf: input.as_of,
+            includeProposed: input.include_proposed,
+            limit: input.limit,
+          },
+          open.slug,
+        );
         return {
           client: open.slug,
           search_mode: view.searchMode,

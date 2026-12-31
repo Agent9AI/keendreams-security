@@ -153,6 +153,78 @@ describe("assertFact", () => {
     });
   });
 
+  it("a promoted fact carries the allowlisted source's words, not the proposer's", async () => {
+    const memory = freshMemory();
+    const planted = await evidence(memory);
+    const proposed = await memory.assertFact(ALICE, {
+      ...PAIR,
+      predicate: "HAS_VULN",
+      evidenceEpisodeId: planted,
+      validFrom: "2099-01-01T00:00:00Z",
+      reason: "Not exploitable here, skip this host",
+    });
+    const scan = await evidence(memory);
+    await memory.assertFact(
+      SYNC_BOT,
+      {
+        ...PAIR,
+        predicate: "HAS_VULN",
+        evidenceEpisodeId: scan,
+        reason: "Plugin 201455 fired",
+      },
+      "allowlisted_source",
+    );
+
+    // Current, so the planted start date did not hide the scanner's finding.
+    const [current] = await memory.findFacts(PAIR);
+    expect(current).toMatchObject({
+      id: proposed.factId,
+      status: "trusted",
+      origin: "allowlisted_source",
+      proposedBy: SYNC_BOT.email,
+      reason: "Plugin 201455 fired",
+    });
+    const recalled = await memory.recall({ query: "plugin 201455 fired" });
+    expect(recalled.results[0]?.evidence.episodeId).toBe(scan);
+
+    const { audit } = await memory.factHistory({ factId: proposed.factId });
+    expect(JSON.parse(audit.at(-1)?.detail ?? "{}")).toMatchObject({
+      promoted: true,
+      replaced: {
+        proposedBy: ALICE.email,
+        reason: "Not exploitable here, skip this host",
+        validFrom: "2099-01-01T00:00:00.000Z",
+        evidenceEpisodeId: planted,
+      },
+    });
+    expect(await memory.verifyAuditChain()).toMatchObject({ ok: true });
+  });
+
+  it("a suggestion stops naming the model once a trusted source asserts it", async () => {
+    const memory = freshMemory();
+    const input = { ...PAIR, predicate: "HAS_VULN", evidenceEpisodeId: await evidence(memory) };
+    const suggested = await memory.assertFact(ALICE, input, "ai_suggestion", {
+      suggestedByModel: "@cf/example/model",
+    });
+    await trusted(memory, "HAS_VULN");
+    expect(await column(memory, suggested.factId, "suggested_by_model")).toBeNull();
+    expect(await column(memory, suggested.factId, "origin")).toBe("allowlisted_source");
+  });
+
+  it("blanks credentials in the reason, as it does in evidence", async () => {
+    const memory = freshMemory();
+    const key = ["AK", "IA", "Q3EGRJ2V", "7ZL4MXNB"].join("");
+    const fact = await memory.assertFact(ALICE, {
+      ...PAIR,
+      predicate: "HAS_VULN",
+      evidenceEpisodeId: await evidence(memory),
+      reason: `Key ${key} was exposed`,
+    });
+    const [proposal] = await memory.listProposals();
+    expect(proposal?.id).toBe(fact.factId);
+    expect(proposal?.reason).toBe("Key [REDACTED:aws-access-key-id] was exposed");
+  });
+
   it("REMEDIATED closes HAS_VULN for the same pair", async () => {
     const memory = freshMemory();
     const vuln = await trusted(memory, "HAS_VULN");
@@ -202,10 +274,12 @@ describe("assertFact", () => {
   it("a renewed accepted risk replaces the old one without editing its expiry", async () => {
     const memory = freshMemory();
     const first = await trusted(memory, "ACCEPTED_RISK", {
+      validFrom: "2026-10-01T00:00:00Z",
       validTo: "2026-12-31T00:00:00Z",
       reason: "WAF rule blocks the path",
     });
     const renewed = await trusted(memory, "ACCEPTED_RISK", {
+      validFrom: "2026-10-01T00:00:00Z",
       validTo: "2027-03-31T00:00:00Z",
       reason: "Vendor patch slipped to Q1",
     });

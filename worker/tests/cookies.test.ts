@@ -3,10 +3,13 @@ import {
   APPROVED_COOKIE,
   approvedClients,
   approvedClientsCookie,
+  BROWSER_COOKIE,
+  browserBinding,
   CSRF_COOKIE,
   csrfMatches,
   newCsrfToken,
   readCookie,
+  sameBrowser,
   sign,
   verify,
 } from "../src/auth/cookies";
@@ -84,5 +87,31 @@ describe("CSRF", () => {
     expect(csrfMatches(request, `${token.slice(0, -1)}x`)).toBe(false);
     expect(csrfMatches(request, null)).toBe(false);
     expect(csrfMatches(withCookie(""), token)).toBe(false);
+  });
+});
+
+describe("browser binding", () => {
+  it("recognizes only the browser it named, and keeps that browser's id", () => {
+    const { id, cookie } = browserBinding(withCookie(""));
+    expect(id).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(cookie.startsWith(`${BROWSER_COOKIE}=${id};`)).toBe(true);
+    expect(cookie).toContain("HttpOnly");
+    // Access returns by redirect from another site, which a Strict cookie would not survive.
+    expect(cookie).toContain("SameSite=Lax");
+
+    const same = withCookie(cookieValue(cookie));
+    expect(sameBrowser(same, id)).toBe(true);
+    expect(browserBinding(same).id).toBe(id);
+    expect(sameBrowser(withCookie(""), id)).toBe(false);
+    expect(sameBrowser(withCookie(cookieValue(browserBinding(withCookie("")).cookie)), id)).toBe(
+      false,
+    );
+    // A sign-in stored before this check existed names no browser, so nobody may finish it.
+    expect(sameBrowser(same, undefined)).toBe(false);
+  });
+
+  it("replaces a value it did not issue instead of repeating it", () => {
+    const { id } = browserBinding(withCookie(`${BROWSER_COOKIE}=short`));
+    expect(id).toMatch(/^[A-Za-z0-9_-]{43}$/);
   });
 });

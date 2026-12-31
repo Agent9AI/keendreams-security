@@ -20,7 +20,13 @@ import {
   verifyIdToken,
 } from "./access";
 import { messagePage, renderConsent } from "./consent";
-import { approvedClients, approvedClientsCookie, CLEAR_CSRF_COOKIE, newCsrfToken } from "./cookies";
+import {
+  approvedClients,
+  approvedClientsCookie,
+  browserBinding,
+  newCsrfToken,
+  sameBrowser,
+} from "./cookies";
 import { putOnce, takeOnce } from "./onceStore";
 import { readSession, sessionCookie } from "./session";
 import type { AuthProps } from "./types";
@@ -31,7 +37,7 @@ export type AuthDeps = { fetch: FetchLike; now: () => number };
 const CONSENT_PREFIX = "consent";
 const UPSTREAM_PREFIX = "upstream";
 
-type ConsentState = { oauthRequest: AuthRequest; csrfToken: string };
+type ConsentState = { oauthRequest: AuthRequest; csrfToken: string; browserId: string };
 
 const DEFAULT_DEPS: AuthDeps = {
   fetch: (url, init) => fetch(url, init),
@@ -56,16 +62,18 @@ async function startAccessSignIn(
   cookies: string[] = [],
 ): Promise<Response> {
   const { verifier, challenge } = await pkcePair();
+  const browser = browserBinding(request);
   const state = await putOnce<UpstreamState>(env.OAUTH_KV, UPSTREAM_PREFIX, {
     oauthRequest,
     codeVerifier: verifier,
+    browserId: browser.id,
   });
   const location = accessAuthorizeUrl(settings, {
     redirectUri: callbackUri(request),
     state,
     challenge,
   });
-  return redirect(location, cookies);
+  return redirect(location, [...cookies, browser.cookie]);
 }
 
 async function startBrowserSignIn(
@@ -75,12 +83,15 @@ async function startBrowserSignIn(
   returnTo: string,
 ): Promise<Response> {
   const { verifier, challenge } = await pkcePair();
+  const browser = browserBinding(request);
   const state = await putOnce<UpstreamState>(env.OAUTH_KV, UPSTREAM_PREFIX, {
     returnTo,
     codeVerifier: verifier,
+    browserId: browser.id,
   });
   return redirect(
     accessAuthorizeUrl(settings, { redirectUri: callbackUri(request), state, challenge }),
+    [browser.cookie],
   );
 }
 
@@ -152,9 +163,11 @@ export function createAuthHandler(deps: AuthDeps = DEFAULT_DEPS) {
           return startAccessSignIn(env, settings, request, oauthRequest);
         }
         const csrf = newCsrfToken();
+        const browser = browserBinding(request);
         const consentId = await putOnce<ConsentState>(env.OAUTH_KV, CONSENT_PREFIX, {
           oauthRequest,
           csrfToken: csrf.token,
+          browserId: browser.id,
         });
         return renderConsent({
           clientName: client.clientName ?? client.clientId,
@@ -162,7 +175,7 @@ export function createAuthHandler(deps: AuthDeps = DEFAULT_DEPS) {
           accessOrigin: new URL(settings.authorizationUrl).origin,
           consentId,
           csrfToken: csrf.token,
-          csrfCookie: csrf.cookie,
+          browserCookie: browser.cookie,
         });
       }
 
@@ -176,12 +189,13 @@ export function createAuthHandler(deps: AuthDeps = DEFAULT_DEPS) {
         );
         if (
           !consent ||
+          !sameBrowser(request, consent.browserId) ||
           typeof form.get("csrf") !== "string" ||
           form.get("csrf") !== consent.csrfToken
         ) {
           return messagePage(
             "This form expired",
-            "Start the sign-in again from your MCP client.",
+            "Start the sign-in again from your MCP client, and allow cookies for this site.",
             403,
           );
         }
@@ -190,17 +204,14 @@ export function createAuthHandler(deps: AuthDeps = DEFAULT_DEPS) {
           const denied = new URL(oauthRequest.redirectUri);
           denied.searchParams.set("error", "access_denied");
           if (oauthRequest.state) denied.searchParams.set("state", oauthRequest.state);
-          return redirect(denied.toString(), [CLEAR_CSRF_COOKIE]);
+          return redirect(denied.toString());
         }
         const approved = await approvedClientsCookie(
           request,
           settings.cookieKey,
           oauthRequest.clientId,
         );
-        return startAccessSignIn(env, settings, request, oauthRequest, [
-          approved,
-          CLEAR_CSRF_COOKIE,
-        ]);
+        return startAccessSignIn(env, settings, request, oauthRequest, [approved]);
       }
 
       if (url.pathname === "/callback" && request.method === "GET") {
@@ -209,10 +220,10 @@ export function createAuthHandler(deps: AuthDeps = DEFAULT_DEPS) {
           UPSTREAM_PREFIX,
           url.searchParams.get("state"),
         );
-        if (!upstream) {
+        if (!upstream || !sameBrowser(request, upstream.browserId)) {
           return messagePage(
             "This sign-in link expired",
-            "Start the sign-in again from your MCP client.",
+            "Start the sign-in again from your MCP client, and allow cookies for this site.",
             400,
           );
         }

@@ -16,7 +16,7 @@ import { type EpisodeMeta, episodeMeta, recordEpisode } from "./episodes";
 import { MemoryError } from "./errors";
 import { assertFact } from "./facts";
 import type { FactView } from "./factView";
-import { DEFAULT_WRITES_PER_MINUTE } from "./limits";
+import { consumeWrite, DEFAULT_WRITES_PER_MINUTE } from "./limits";
 import {
   type EntityView,
   exploreGraph,
@@ -33,17 +33,18 @@ import {
 } from "./queries";
 import { confirmFact, rejectFact, rollbackTo } from "./review";
 import { migrate } from "./schema";
-import type {
-  AssertFactInput,
-  AssertFactResult,
-  Principal,
-  RecordEpisodeInput,
-  RecordEpisodeResult,
-  ReviewContext,
-  ReviewResult,
-  RollbackResult,
-  WriteContext,
-  WriteOptions,
+import {
+  type AssertFactInput,
+  type AssertFactResult,
+  type Principal,
+  principalId,
+  type RecordEpisodeInput,
+  type RecordEpisodeResult,
+  type ReviewContext,
+  type ReviewResult,
+  type RollbackResult,
+  type WriteContext,
+  type WriteOptions,
 } from "./types";
 import { clampLimit } from "./validate";
 
@@ -132,9 +133,13 @@ export class ClientMemory extends DurableObject<Env> {
     return listProposals(this.sql, limit);
   }
 
-  /** Hybrid search. Falls back to keyword only when the search backend is down. */
-  recall(query: RecallQuery): Promise<RecallView> {
-    return recall(this.sql, this.backend, this.clientSlug(), query, new Date().toISOString());
+  /**
+   * Hybrid search. Falls back to keyword only when the search backend is down. The Worker
+   * passes the slug it authorized, because the stored one is unset until the first write and
+   * would send the search to the default client's namespace.
+   */
+  recall(query: RecallQuery, clientSlug = this.clientSlug()): Promise<RecallView> {
+    return recall(this.sql, this.backend, clientSlug, query, new Date().toISOString());
   }
 
   /**
@@ -155,6 +160,11 @@ export class ClientMemory extends DurableObject<Env> {
     }
     const model = backend.suggestModel;
     const text = this.episodeText(episodeId);
+    // Each run costs a model call even when it proposes nothing, so it counts as a write.
+    const ctx = this.writeContext(principal, options);
+    this.ctx.storage.transactionSync(() =>
+      consumeWrite(this.sql, principalId(principal), ctx.nowMs, ctx.writesPerMinute),
+    );
     const suggestions = parseSuggestions(
       await backend.suggest(buildSuggestPrompt(text), SUGGESTION_SCHEMA),
     );
