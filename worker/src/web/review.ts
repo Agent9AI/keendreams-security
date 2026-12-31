@@ -5,6 +5,7 @@ import { type AppSettings, adminEmails } from "../config";
 import { REGISTRY_NAME } from "../mcp/context";
 import { memoryErrorCode } from "../memory/errors";
 import type { ProposalView } from "../memory/queries";
+import { detectFlags } from "../memory/redact";
 import { canReview } from "../policy/trust";
 import { isDemoMode, seedDemo } from "./demo";
 import { escapeHtml, htmlResponse, PAGE_STYLE } from "./html";
@@ -12,27 +13,28 @@ import { escapeHtml, htmlResponse, PAGE_STYLE } from "./html";
 export type ReviewEnv = Env & AppSettings;
 
 const MAX_LISTED = 50;
-const QUOTE_CHARS = 320;
-
-function shorten(text: string, limit = QUOTE_CHARS): string {
-  const clean = text.replace(/\s+/g, " ").trim();
-  return clean.length > limit ? `${clean.slice(0, limit)}...` : clean;
-}
 
 function when(iso: string): string {
   return iso.replace("T", " ").replace(/\.\d+Z$/, " UTC");
 }
 
-function proposalCard(proposal: ProposalView): string {
-  const flags = proposal.evidence.flags
+/**
+ * Shows everything that confirming would make trusted: the whole reason, the whole quote
+ * agents receive, and the dates the fact holds for. Whatever this card leaves out, the
+ * reviewer approves without having seen it.
+ */
+function proposalCard(proposal: ProposalView, slug: string): string {
+  const flags = [...new Set([...proposal.evidence.flags, ...detectFlags(proposal.reason ?? "")])]
     .map((flag) => `<span class="flag">${escapeHtml(flag)}</span>`)
     .join("");
   const model = proposal.suggestedByModel
     ? `<span class="flag model">suggested by ${escapeHtml(proposal.suggestedByModel)}</span>`
     : "";
   const reason = proposal.reason
-    ? `<p class="reason">Reason given: ${escapeHtml(shorten(proposal.reason, 200))}</p>`
+    ? `<p class="reason">Reason given: ${escapeHtml(proposal.reason)}</p>`
     : "";
+  const until = proposal.validTo ? `until ${when(proposal.validTo)}` : "with no expiry";
+  const decide = `/review?client=${encodeURIComponent(slug)}&amp;action=`;
   return `<li class="card">
   <p class="claim">
     <span class="key">${escapeHtml(proposal.subject)}</span>
@@ -41,16 +43,17 @@ function proposalCard(proposal: ProposalView): string {
   </p>
   <p class="meta">Proposed by ${escapeHtml(proposal.proposedBy)} at ${escapeHtml(when(proposal.recordedAt))}
     <span class="badge">UNCONFIRMED</span>${flags}${model}</p>
+  <p class="meta">True from ${escapeHtml(when(proposal.validFrom))} ${escapeHtml(until)}</p>
   ${reason}
   <blockquote>
     <span class="src">${escapeHtml(proposal.evidence.source)}</span>
-    ${escapeHtml(shorten(proposal.evidence.quote))}
+    ${escapeHtml(proposal.evidence.quote)}
   </blockquote>
   <div class="row">
     <button class="approve" type="submit" name="fact_id" value="${escapeHtml(proposal.id)}"
-      formaction="/review?action=confirm">Confirm</button>
+      formaction="${decide}confirm">Confirm</button>
     <button class="cancel" type="submit" name="fact_id" value="${escapeHtml(proposal.id)}"
-      formaction="/review?action=reject">Reject</button>
+      formaction="${decide}reject">Reject</button>
   </div>
 </li>`;
 }
@@ -64,7 +67,7 @@ const REVIEW_STYLE = `${PAGE_STYLE}
           border-radius: 9px; margin-bottom: 1.25rem; font-size: 0.9rem; }
   ul.cards { list-style: none; margin: 0; padding: 0; }
   .card { background: #121a22; border: 1px solid #243040; border-radius: 12px;
-          padding: 1rem 1.1rem; margin-bottom: 0.9rem; }
+          padding: 1rem 1.1rem; margin-bottom: 0.9rem; overflow-wrap: anywhere; }
   .claim { margin: 0 0 0.35rem; font-size: 1.05rem; color: #e8edf2; }
   .key { font-family: ui-monospace, monospace; color: #cfe3ff; }
   .pred { font-family: ui-monospace, monospace; color: #ffca7a; margin: 0 0.35rem; }
@@ -96,7 +99,9 @@ type PageOptions = {
 };
 
 function renderReview(options: PageOptions): Response {
-  const cards = options.proposals.map(proposalCard).join("\n");
+  const cards = options.proposals
+    .map((proposal) => proposalCard(proposal, options.slug))
+    .join("\n");
   const body =
     options.proposals.length === 0
       ? `<div class="empty"><p>Nothing is waiting for review.</p>

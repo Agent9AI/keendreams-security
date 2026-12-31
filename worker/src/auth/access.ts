@@ -17,6 +17,8 @@ export type UpstreamState = {
   oauthRequest?: AuthRequest;
   returnTo?: string;
   codeVerifier: string;
+  /** From `browserBinding`: the only browser allowed to finish this sign-in. */
+  browserId: string;
 };
 export type IdentityClaims = { sub: string; email: string; name: string };
 

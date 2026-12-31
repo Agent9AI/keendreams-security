@@ -22,13 +22,13 @@ for the full walkthrough.
 
 ## Commands
 
-| Command | Purpose |
-|---|---|
-| `npm test` | Offline suite with remote bindings disabled |
-| `npm run typecheck` | Source and test typechecking |
-| `npm run lint` | Biome validation |
-| `npm run types` | Regenerate `src/worker-configuration.d.ts` |
-| `npm run deploy` | Deploy into your Cloudflare account |
+| Command               | Purpose                                                      |
+| --------------------- | ------------------------------------------------------------ |
+| `npm test`            | Offline suite with remote bindings disabled                  |
+| `npm run typecheck`   | Source and test typechecking                                 |
+| `npm run lint`        | Biome validation                                             |
+| `npm run types`       | Regenerate `src/worker-configuration.d.ts`                   |
+| `npm run deploy`      | Deploy into your Cloudflare account                          |
 | `npm run verify:live` | Opt-in checks against your own remote AI and vector bindings |
 
 Before deployment, follow the

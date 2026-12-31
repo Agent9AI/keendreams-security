@@ -2,7 +2,7 @@ import { reset, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ClientMemory } from "../src/memory/ClientMemory";
-import { ANALYST, callTool, listTools } from "./mcpFixtures";
+import { ANALYST, callTool, listTools, registry } from "./mcpFixtures";
 import { type FakeBackend, fakeBackend } from "./searchFixtures";
 
 afterEach(async () => {
@@ -111,6 +111,37 @@ describe("the search tools", () => {
     const result = await callTool(ANALYST, "suggest_facts", { episode_id: episodeId });
     expect(result.isError).toBe(true);
     expect(result.text.startsWith("unavailable:")).toBe(true);
+  });
+
+  it("counts every model run against the write limit, even one that proposes nothing", async () => {
+    await registry().setWriteLimit("admin@example.com", "default", 2);
+    await useBackend(fakeBackend({ suggestion: JSON.stringify({ facts: [] }) }));
+    const episodeId = await evidence("nothing to suggest from");
+    const first = await callTool(ANALYST, "suggest_facts", { episode_id: episodeId });
+    expect(first.isError).toBe(false);
+    const second = await callTool(ANALYST, "suggest_facts", { episode_id: episodeId });
+    expect(second.text.startsWith("rate_limited:")).toBe(true);
+  });
+
+  it("searches the client that was opened, even before its first write", async () => {
+    const reg = registry();
+    await reg.setMode("admin@example.com", "multi");
+    await reg.createClient("admin@example.com", "acme", "Acme Corp");
+    await reg.setMember("admin@example.com", ANALYST.email, "acme", "member");
+    const acme = env.CLIENT_MEMORY.getByName("client:acme");
+    const backend = fakeBackend();
+    const searched: string[] = [];
+    await runInDurableObject(acme, (instance: ClientMemory) =>
+      instance.setSearchBackend({
+        ...backend,
+        query: async (vector, namespace, topK) => {
+          searched.push(namespace);
+          return backend.query(vector, namespace, topK);
+        },
+      }),
+    );
+    await callTool(ANALYST, "recall", { client: "acme", query: "admin panel" });
+    expect(searched).toEqual(["acme"]);
   });
 
   it("reports a missing episode as not_found", async () => {

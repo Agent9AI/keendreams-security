@@ -124,6 +124,24 @@ describe("what an administrator can change", () => {
     expect(await memory.findFacts({ status: "proposed" })).toHaveLength(1);
   });
 
+  it("does not read a blank rollback field as entry 0", async () => {
+    const memory = env.CLIENT_MEMORY.getByName("client:default");
+    const episode = await memory.recordEpisode(ALICE, { content: "scan output", source: "nessus" });
+    const fact = await memory.assertFact(ALICE, {
+      subject: "asset:web-prod-03",
+      predicate: "HAS_VULN",
+      object: "cve:CVE-2026-1234",
+      evidenceEpisodeId: episode.episodeId,
+    });
+    await memory.confirmFact("admin@example.com", fact.factId);
+
+    const result = await post({ action: "rollback", to_seq: "" });
+    expect(result.html).toContain("invalid_input: name the audit entry");
+    // Nor does the page offer 0, which undoes everything, as the value to submit.
+    expect(/<input id="to_seq"[^>]*>/.exec(result.html)?.[0]).not.toContain("value=");
+    expect(await memory.findFacts({ status: "trusted" })).toHaveLength(1);
+  });
+
   it("reports a bad value as a message, not a crash", async () => {
     const result = await post({ action: "create_client", slug: "Not A Slug", name: "x" });
     expect(result.status).toBe(200);

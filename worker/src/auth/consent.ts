@@ -6,7 +6,7 @@ export type ConsentOptions = {
   accessOrigin: string;
   consentId: string;
   csrfToken: string;
-  csrfCookie: string;
+  browserCookie: string;
 };
 
 /** The approval screen shown before a person is sent to Cloudflare Access. */
@@ -45,7 +45,7 @@ export function renderConsent(options: ConsentOptions): Response {
 </html>`;
   return htmlResponse(html, {
     headers: {
-      "set-cookie": options.csrfCookie,
+      "set-cookie": options.browserCookie,
       "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${options.accessOrigin}; base-uri 'none'; frame-ancestors 'none'`,
     },
   });

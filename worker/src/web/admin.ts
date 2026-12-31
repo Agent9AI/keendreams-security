@@ -4,7 +4,7 @@ import type { Session } from "../auth/session";
 import { type AppSettings, adminEmails } from "../config";
 import { REGISTRY_NAME } from "../mcp/context";
 import type { ChainCheck } from "../memory/audit";
-import { memoryErrorCode } from "../memory/errors";
+import { MemoryError, memoryErrorCode } from "../memory/errors";
 import type { AllowRule, ClientRow, MemberRow, Mode, ModeState } from "../registry/store";
 import { isDemoMode } from "./demo";
 import { type Check, runChecks } from "./health";
@@ -185,7 +185,7 @@ function render(view: AdminView): Response {
   proposed, and reopens whatever those decisions superseded. The rollback is itself an audit entry.</p>
   <form method="post" class="inline">${csrf}
     <label for="to_seq">Roll back to entry</label>
-    <input id="to_seq" name="to_seq" type="number" min="0" value="0" required>
+    <input id="to_seq" name="to_seq" type="number" min="0" required>
     <button class="cancel" name="action" value="rollback">Roll back</button>
   </form>
 
@@ -260,6 +260,10 @@ async function applyAction(
 
   switch (form.get("action")) {
     case "rollback": {
+      // A blank field would read as 0, which undoes every decision ever made.
+      if (!/^\d+$/.test(text("to_seq"))) {
+        throw new MemoryError("invalid_input", "name the audit entry to roll back to");
+      }
       const memory = env.CLIENT_MEMORY.getByName(`client:${client}`);
       const result = await memory.rollbackTo(actor, Number(text("to_seq")));
       return `Rolled back to entry ${result.toSeq}. ${result.reverted.length} decisions undone, ${result.reopened.length} facts reopened.`;

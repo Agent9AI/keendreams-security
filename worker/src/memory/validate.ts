@@ -1,4 +1,5 @@
 import { MemoryError } from "./errors";
+import { redact } from "./redact";
 
 export function normalizeTimestamp(value: unknown, field: string): string {
   const ms = typeof value === "string" ? Date.parse(value) : Number.NaN;
@@ -23,6 +24,7 @@ export function normalizeSource(value: unknown): string {
 
 export const MAX_REASON_CHARS = 2000;
 
+/** A reason is stored and returned like evidence, so credentials are blanked in it too. */
 export function normalizeReason(value: unknown): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== "string") {
@@ -33,7 +35,7 @@ export function normalizeReason(value: unknown): string | null {
   if (reason.length > MAX_REASON_CHARS) {
     throw new MemoryError("invalid_input", `reason must be at most ${MAX_REASON_CHARS} characters`);
   }
-  return reason;
+  return redact(reason).text;
 }
 
 export function clampLimit(value: unknown, fallback: number, max: number): number {
